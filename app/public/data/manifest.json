@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-11-27T17:09:59.476Z",
+  "updatedAt": "2026-11-30T14:42:16.847Z",
   "files": [
     "TABLA ACUMULADOS.xlsx",
     "RECA.01.xlsx",
@@ -15,7 +15,7 @@
     "RECA.11.xlsx"
   ],
   "hashes": {
-    "TABLA ACUMULADOS.xlsx": "ef76105e1353",
+    "TABLA ACUMULADOS.xlsx": "145625b0e4ab",
     "RECA.01.xlsx": "255d952a8c4e",
     "RECA.02.xlsx": "0c791fb6a954",
     "RECA.03.xlsx": "beae4216f52b",
@@ -26,6 +26,6 @@
     "RECA.08.xlsx": "a7a4f6b3c22e",
     "RECA.09.xlsx": "782f3f7084cd",
     "RECA.10.xlsx": "4397d6e14249",
-    "RECA.11.xlsx": "f238eacdac5d"
+    "RECA.11.xlsx": "99a6395fa533"
   }
 }
