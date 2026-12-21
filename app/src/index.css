@@ -406,7 +406,7 @@ body {
 /* Adaptación completa para Celulares y Tablets */
 @media (max-width: 768px) {
   #root {
-    padding: 0.75rem 0.65rem 2rem;
+    padding: max(0.75rem, env(safe-area-inset-top)) max(0.65rem, env(safe-area-inset-right)) max(2rem, env(safe-area-inset-bottom)) max(0.65rem, env(safe-area-inset-left));
   }
 
   .toolbar-container {
@@ -430,7 +430,7 @@ body {
   .select-input {
     flex: 1;
     max-width: 68%;
-    font-size: 0.85rem;
+    font-size: 16px;
     padding: 0.45rem 0.65rem;
   }
 

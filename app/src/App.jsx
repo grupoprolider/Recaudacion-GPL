@@ -476,10 +476,11 @@ function App() {
     if (!dashboardRef.current) return;
     setExporting(true);
     try {
-      const dataUrl = await toPng(dashboardRef.current, {
+      const pngOptions = {
         backgroundColor: '#f3f6f8',
-        pixelRatio: 2,
+        pixelRatio: isMobile ? 1.5 : 2,
         cacheBust: true,
+        skipFonts: true,
         filter: (node) => {
           if (node?.classList?.contains('recharts-tooltip-wrapper')) return false;
           if (node?.classList?.contains('recharts-bar-cursor')) return false;
@@ -489,7 +490,13 @@ function App() {
           padding: isMobile ? '12px' : '24px',
           borderRadius: '16px'
         }
-      });
+      };
+      // Warmup call for iOS Safari WebKit image rendering
+      const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+      if (isSafari) {
+        await toPng(dashboardRef.current, pngOptions).catch(() => {});
+      }
+      const dataUrl = await toPng(dashboardRef.current, pngOptions);
       const link = document.createElement('a');
       const periodLabel = selectedPeriod === 'LAST_12' ? 'Ultimos_12_Meses' : selectedPeriod === 'LAST_6' ? 'Ultimos_6_Meses' : selectedPeriod === 'ALL' ? 'Historico' : selectedPeriod;
       link.download = `Informe_GPL_${selectedPlatform}_${periodLabel}.png`;
