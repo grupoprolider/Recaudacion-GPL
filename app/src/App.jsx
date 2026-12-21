@@ -52,6 +52,7 @@ const renderRightBarLabel = (fill, fontSize) => (props) => {
 
 function App() {
   const [data, setData] = useState([]);
+  const [initializing, setInitializing] = useState(true);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -68,10 +69,31 @@ function App() {
   const dashboardRef = useRef(null);
 
   useEffect(() => {
-    loadData().then(setData);
+    let active = true;
+    loadData()
+      .then((loaded) => {
+        if (active && Array.isArray(loaded)) {
+          setData(loaded);
+        }
+      })
+      .catch((err) => {
+        console.error('Error cargando datos iniciales:', err);
+        if (active) {
+          setUploadNotice({
+            type: 'error',
+            text: 'No se pudieron cargar las planillas automáticamente. Toca "Base" para intentar de nuevo.'
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setInitializing(false);
+      });
     const onResize = () => setIsMobile(window.innerWidth <= 768);
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return () => {
+      active = false;
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
 
   const processFiles = async (files) => {
@@ -540,6 +562,16 @@ function App() {
       : selectedPeriod === 'ALL'
       ? 'Histórico completo'
       : `Año ${selectedPeriod}`;
+
+  if (initializing) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '75vh', textAlign: 'center', padding: '1.5rem' }}>
+        <img src="./logo-gpl.png" alt="Grupo ProLíder" style={{ height: '64px', marginBottom: '1rem', objectFit: 'contain' }} />
+        <p style={{ fontSize: '1.05rem', fontWeight: 700, color: '#093947' }}>Cargando Informe de Recaudación...</p>
+        <p style={{ fontSize: '0.85rem', color: '#4e6772', marginTop: '0.35rem' }}>Grupo ProLíder</p>
+      </div>
+    );
+  }
 
   return (
     <div className="animate-fade-in">

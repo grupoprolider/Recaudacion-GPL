@@ -62,5 +62,8 @@ function autoSyncExcelPlugin() {
 
 export default defineConfig({
   base: './',
+  build: {
+    target: 'es2020'
+  },
   plugins: [react(), autoSyncExcelPlugin()],
 });

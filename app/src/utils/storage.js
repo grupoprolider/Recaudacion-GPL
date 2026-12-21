@@ -1,28 +1,50 @@
 import localforage from 'localforage';
 import { parseExcelBuffer } from './parser';
 
-const DATA_KEY = 'recaudacion_data_v10';
-const MANIFEST_KEY = 'recaudacion_manifest_ts';
+const DATA_KEY = 'recaudacion_data_v11';
+const MANIFEST_KEY = 'recaudacion_manifest_ts_v11';
 
-const GITHUB_API_CONTENTS = 'https://api.github.com/repos/grupoprolider/Recaudacion-GPL/contents/';
 const GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/grupoprolider/Recaudacion-GPL/main/';
 
 const isLocalhost = () =>
   typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
-const isExcelFile = (f) =>
-  typeof f === 'string' &&
-  (f.toLowerCase().endsWith('.xlsx') || f.toLowerCase().endsWith('.xls')) &&
-  !f.startsWith('~$');
+// Safe IndexedDB wrappers with timeout so restricted mobile WebViews / Safari Private Mode never hang
+const withTimeout = (promise, ms = 2500) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Storage timeout')), ms))
+  ]);
 
-const sortExcelFiles = (files) => {
-  return [...files].sort((a, b) => {
-    const aIsAcum = a.toUpperCase().includes('ACUMULADO') ? 0 : 1;
-    const bIsAcum = b.toUpperCase().includes('ACUMULADO') ? 0 : 1;
-    if (aIsAcum !== bIsAcum) return aIsAcum - bIsAcum;
-    return a.localeCompare(b);
-  });
+const safeGetItem = async (key) => {
+  try {
+    return await withTimeout(localforage.getItem(key), 2500);
+  } catch (_e) {
+    return null;
+  }
+};
+
+const safeSetItem = async (key, value) => {
+  try {
+    await withTimeout(localforage.setItem(key, value), 2500);
+  } catch (_e) {
+    // Ignore storage errors (e.g., Safari Private Mode / QuotaExceeded)
+  }
+};
+
+const fetchWithTimeout = async (url, timeoutMs = 4500) => {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, {
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined
+    });
+    return res;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 };
 
 export const mergeParsedData = (existingData, parsedData) => {
@@ -53,174 +75,136 @@ export const mergeParsedData = (existingData, parsedData) => {
 };
 
 export const saveData = async (parsedData, _filename) => {
-  const existingData = (await localforage.getItem(DATA_KEY)) || [];
+  const existingData = (await safeGetItem(DATA_KEY)) || [];
   const newData = mergeParsedData(existingData, parsedData);
-  await localforage.setItem(DATA_KEY, newData);
+  await safeSetItem(DATA_KEY, newData);
   return newData;
 };
 
-// Obtiene la lista de archivos Excel y su huella de versión en tiempo real
-// (directo de la rama main de GitHub para no depender de que GitHub Pages demore o falle al publicar)
-const fetchRemoteCatalog = async () => {
+// Carga rápida desde un único JSON pre-procesado (~45 KB comprimido, sin parsear 13 Excel en el celular)
+const fetchPreparsedBundle = async () => {
   const bust = Date.now();
+  const candidates = isLocalhost()
+    ? [`./data/parsed-data.json?t=${bust}`]
+    : [
+        `${GITHUB_RAW_BASE}app/public/data/parsed-data.json?t=${bust}`,
+        `./data/parsed-data.json?t=${bust}`
+      ];
 
-  // 1) En localhost priorizamos los archivos locales de la carpeta, pero también consultamos manifest local
-  if (isLocalhost()) {
+  for (const url of candidates) {
     try {
-      const res = await fetch(`./data/manifest.json?t=${bust}`, { cache: 'no-store' });
+      const res = await fetchWithTimeout(url, 4500);
       if (res.ok) {
-        const man = await res.json();
-        if (Array.isArray(man.files) && man.files.length > 0) {
+        const json = await res.json();
+        if (json && Array.isArray(json.data) && json.data.length > 0) {
           return {
-            fingerprint: `local:${man.updatedAt || ''}:${man.files.join(',')}`,
-            files: sortExcelFiles(man.files).map(name => ({
-              name,
-              url: `./data/${encodeURIComponent(name)}?t=${bust}`
-            }))
+            fingerprint: json.fingerprint || json.updatedAt || String(bust),
+            data: json.data
           };
         }
       }
     } catch (_e) {
-      // Fallback below
+      // Try next candidate
     }
   }
+  return null;
+};
 
-  // 2) Consultar la API de GitHub en vivo (detecta al instante cualquier cambio o archivo nuevo en la rama main)
-  try {
-    const apiRes = await fetch(`${GITHUB_API_CONTENTS}?t=${bust}`, { cache: 'no-store' });
-    if (apiRes.ok) {
-      const items = await apiRes.json();
-      if (Array.isArray(items)) {
-        const excelItems = items.filter(it => it && it.type === 'file' && isExcelFile(it.name));
-        if (excelItems.length > 0) {
-          const sorted = sortExcelFiles(excelItems.map(it => it.name));
-          const shaMap = new Map(excelItems.map(it => [it.name, it.sha || `${it.size}`]));
-          const fingerprint = sorted.map(name => `${name}:${shaMap.get(name)}`).join('|');
-          return {
-            fingerprint: `gh-api:${fingerprint}`,
-            files: sorted.map(name => ({
-              name,
-              url: `${GITHUB_RAW_BASE}${encodeURIComponent(name)}?sha=${encodeURIComponent(shaMap.get(name) || bust)}`
-            }))
-          };
-        }
-      }
-    }
-  } catch (_e) {
-    // Si la API de GitHub alcanza límite de rate, usamos raw manifest.json directo de main
-  }
+// Fallback si por algún motivo no existiera parsed-data.json: descarga desde ./data/ en paralelo
+const fetchAndParseExcelFallback = async () => {
+  const bust = Date.now();
+  let files = ['TABLA ACUMULADOS.xlsx'];
+  let fp = String(bust);
 
-  // 3) Fallback a manifest.json directo de la rama main en raw.githubusercontent.com
   try {
-    const rawManRes = await fetch(`${GITHUB_RAW_BASE}app/public/data/manifest.json?t=${bust}`, { cache: 'no-store' });
-    if (rawManRes.ok) {
-      const man = await rawManRes.json();
+    const res = await fetchWithTimeout(`./data/manifest.json?t=${bust}`, 4000);
+    if (res.ok) {
+      const man = await res.json();
       if (Array.isArray(man.files) && man.files.length > 0) {
-        const sorted = sortExcelFiles(man.files);
-        const fp = `gh-raw:${man.updatedAt || bust}:${sorted.join(',')}`;
-        return {
-          fingerprint: fp,
-          files: sorted.map(name => ({
-            name,
-            url: `${GITHUB_RAW_BASE}${encodeURIComponent(name)}?v=${encodeURIComponent(man.updatedAt || bust)}`
-          }))
-        };
+        files = man.files;
       }
-    }
-  } catch (_e) {
-    // Fallback a ./data/manifest.json relativo
-  }
-
-  // 4) Último fallback: ./data/manifest.json relativo del sitio
-  let defaultFiles = [
-    'TABLA ACUMULADOS.xlsx',
-    'RECA.01.xlsx',
-    'RECA.02.xlsx',
-    'RECA.03.xlsx',
-    'RECA.04.xlsx',
-    'RECA.05.xlsx',
-    'RECA.06.xlsx',
-    'RECA.07.xlsx',
-    'RECA.08.xlsx',
-    'RECA.09.xlsx',
-    'RECA.10.xlsx'
-  ];
-  let ts = String(bust);
-  try {
-    const manRes = await fetch(`./data/manifest.json?t=${bust}`, { cache: 'no-store' });
-    if (manRes.ok) {
-      const man = await manRes.json();
-      if (Array.isArray(man.files) && man.files.length > 0) {
-        defaultFiles = sortExcelFiles(man.files);
-      }
-      if (man.updatedAt) ts = man.updatedAt;
+      fp = man.fingerprint || man.updatedAt || fp;
     }
   } catch (_e) {
     // ignore
   }
 
-  return {
-    fingerprint: `static:${ts}:${defaultFiles.join(',')}`,
-    files: defaultFiles.map(name => ({
-      name,
-      url: `./data/${encodeURIComponent(name)}?v=${encodeURIComponent(ts)}`
-    }))
-  };
-};
-
-export const seedDefaultFiles = async (preserveUserUploads = false) => {
-  const catalog = await fetchRemoteCatalog();
-  let combined = preserveUserUploads ? ((await localforage.getItem(DATA_KEY)) || []) : [];
-
-  for (const fileEntry of catalog.files) {
+  let combined = [];
+  for (const name of files) {
     try {
-      let res = await fetch(fileEntry.url, { cache: 'no-store' });
-      // Fallback a ruta local ./data/ si raw.githubusercontent fallara por red
-      if (!res.ok) {
-        res = await fetch(`./data/${encodeURIComponent(fileEntry.name)}?t=${Date.now()}`, { cache: 'no-store' });
-      }
+      const res = await fetchWithTimeout(`./data/${encodeURIComponent(name)}?t=${bust}`, 6000);
       if (res.ok) {
         const buf = await res.arrayBuffer();
         const parsed = parseExcelBuffer(buf);
         combined = mergeParsedData(combined, parsed);
       }
-    } catch (e) {
-      console.warn('No se pudo precargar archivo base:', fileEntry.name, e);
+    } catch (_e) {
+      // ignore individual file error
     }
   }
 
-  if (combined.length > 0) {
-    await localforage.setItem(DATA_KEY, combined);
-    if (catalog.fingerprint) {
-      await localforage.setItem(MANIFEST_KEY, catalog.fingerprint);
+  return combined.length > 0 ? { fingerprint: fp, data: combined } : null;
+};
+
+export const seedDefaultFiles = async (preserveUserUploads = false) => {
+  const preparsed = await fetchPreparsedBundle();
+  if (preparsed && preparsed.data.length > 0) {
+    let finalData = preparsed.data;
+    if (preserveUserUploads) {
+      const existing = (await safeGetItem(DATA_KEY)) || [];
+      finalData = mergeParsedData(existing, preparsed.data);
     }
+    await safeSetItem(DATA_KEY, finalData);
+    await safeSetItem(MANIFEST_KEY, preparsed.fingerprint);
+    return finalData;
   }
-  return combined;
+
+  const fallback = await fetchAndParseExcelFallback();
+  if (fallback && fallback.data.length > 0) {
+    await safeSetItem(DATA_KEY, fallback.data);
+    await safeSetItem(MANIFEST_KEY, fallback.fingerprint);
+    return fallback.data;
+  }
+
+  return (await safeGetItem(DATA_KEY)) || [];
 };
 
 export const loadData = async () => {
-  const stored = await localforage.getItem(DATA_KEY);
-  const storedFp = await localforage.getItem(MANIFEST_KEY);
-
-  try {
-    const catalog = await fetchRemoteCatalog();
-    if (catalog.fingerprint && catalog.fingerprint !== storedFp) {
-      // Si cambió cualquier planilla en GitHub o en la carpeta local, recargamos desde cero las planillas actualizadas
-      const seeded = await seedDefaultFiles(false);
-      if (seeded.length > 0) return seeded;
+  // 1. Intentar traer la última versión pre-procesada (1 sola petición liviana)
+  const preparsed = await fetchPreparsedBundle();
+  if (preparsed && preparsed.data.length > 0) {
+    const storedFp = await safeGetItem(MANIFEST_KEY);
+    if (preparsed.fingerprint !== storedFp) {
+      await safeSetItem(DATA_KEY, preparsed.data);
+      await safeSetItem(MANIFEST_KEY, preparsed.fingerprint);
+      return preparsed.data;
     }
-  } catch (_e) {
-    // Ignore network check error
+    const stored = await safeGetItem(DATA_KEY);
+    if (Array.isArray(stored) && stored.length > 0) {
+      return stored;
+    }
+    await safeSetItem(DATA_KEY, preparsed.data);
+    return preparsed.data;
   }
 
-  const hasPlatforms = stored && stored.some(d => d.platform !== 'GLOBAL');
-  const hasDaily = stored && stored.some(d => Array.isArray(d.daily) && d.daily.length > 0);
-  if (stored && stored.length > 0 && hasPlatforms && hasDaily) {
+  // 2. Si no hubo red, usar datos guardados en caché del teléfono
+  const stored = await safeGetItem(DATA_KEY);
+  if (Array.isArray(stored) && stored.length > 0) {
     return stored;
   }
-  return await seedDefaultFiles(false);
+
+  // 3. Último recurso: fallback a archivos Excel locales del sitio
+  const fallback = await fetchAndParseExcelFallback();
+  if (fallback && fallback.data.length > 0) {
+    await safeSetItem(DATA_KEY, fallback.data);
+    await safeSetItem(MANIFEST_KEY, fallback.fingerprint);
+    return fallback.data;
+  }
+
+  return [];
 };
 
 export const clearData = async () => {
-  await localforage.setItem(DATA_KEY, []);
+  await safeSetItem(DATA_KEY, []);
+  await safeSetItem(MANIFEST_KEY, '');
 };

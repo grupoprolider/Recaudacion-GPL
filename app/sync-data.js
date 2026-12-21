@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import { parseExcelBuffer } from './src/utils/parser.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -62,10 +63,48 @@ if (fs.existsSync(manifestPath)) {
 
 const hashesChanged = JSON.stringify(fileHashes) !== JSON.stringify(prevHashes);
 const updatedAt = hashesChanged || !prevUpdatedAt ? new Date().toISOString() : prevUpdatedAt;
+const fingerprint = dataFiles.map(f => `${f}:${fileHashes[f]}`).join('|');
 
 fs.writeFileSync(
   manifestPath,
-  JSON.stringify({ updatedAt, files: dataFiles, hashes: fileHashes }, null, 2)
+  JSON.stringify({ updatedAt, fingerprint, files: dataFiles, hashes: fileHashes }, null, 2)
 );
 
-console.log('Datos sincronizados para web/GitHub:', dataFiles);
+// 4. Pre-parse all Excel files into a single lightweight JSON for instant mobile loading
+let combined = [];
+for (const file of dataFiles) {
+  try {
+    const buf = fs.readFileSync(path.join(dataDir, file));
+    const arrayBuffer = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    const parsed = parseExcelBuffer(arrayBuffer);
+
+    parsed.forEach(d => {
+      const platform = d.subPlatform ? d.subPlatform : 'GLOBAL';
+      const newItem = { ...d, platform };
+      const existingIndex = combined.findIndex(item =>
+        item.year === newItem.year &&
+        item.month === newItem.month &&
+        item.platform === newItem.platform
+      );
+      if (existingIndex >= 0) {
+        const prev = combined[existingIndex];
+        combined[existingIndex] = {
+          ...newItem,
+          daily: (newItem.daily && newItem.daily.length > 0) ? newItem.daily : (prev.daily || [])
+        };
+      } else {
+        combined.push(newItem);
+      }
+    });
+  } catch (err) {
+    console.warn(`Aviso: no se pudo pre-procesar ${file}:`, err.message);
+  }
+}
+
+const parsedPath = path.join(dataDir, 'parsed-data.json');
+fs.writeFileSync(
+  parsedPath,
+  JSON.stringify({ updatedAt, fingerprint, files: dataFiles, data: combined })
+);
+
+console.log(`Datos sincronizados para web/GitHub: ${dataFiles.length} planillas -> ${combined.length} registros pre-procesados.`);
