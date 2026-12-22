@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-21T19:27:35.323Z",
-  "fingerprint": "TABLA ACUMULADOS.xlsx:263f64088708|RECA.01.xlsx:255d952a8c4e|RECA.02.xlsx:0c791fb6a954|RECA.03.xlsx:beae4216f52b|RECA.04.xlsx:03acabed7a59|RECA.05.xlsx:6148ca0f25c8|RECA.06.xlsx:9bce301cd2c2|RECA.07.xlsx:0b0756a118d7|RECA.08.xlsx:a7a4f6b3c22e|RECA.09.xlsx:782f3f7084cd|RECA.10.xlsx:4397d6e14249|RECA.11.xlsx:c435b5606fb4|RECA.12.xlsx:bb5a79ad58d3",
+  "updatedAt": "2026-12-22T18:17:38.141Z",
+  "fingerprint": "TABLA ACUMULADOS.xlsx:41b5009a4365|RECA.01.xlsx:255d952a8c4e|RECA.02.xlsx:0c791fb6a954|RECA.03.xlsx:beae4216f52b|RECA.04.xlsx:03acabed7a59|RECA.05.xlsx:6148ca0f25c8|RECA.06.xlsx:9bce301cd2c2|RECA.07.xlsx:0b0756a118d7|RECA.08.xlsx:a7a4f6b3c22e|RECA.09.xlsx:782f3f7084cd|RECA.10.xlsx:4397d6e14249|RECA.11.xlsx:c435b5606fb4|RECA.12.xlsx:4234a77dd8f6",
   "files": [
     "TABLA ACUMULADOS.xlsx",
     "RECA.01.xlsx",
@@ -17,7 +17,7 @@
     "RECA.12.xlsx"
   ],
   "hashes": {
-    "TABLA ACUMULADOS.xlsx": "263f64088708",
+    "TABLA ACUMULADOS.xlsx": "41b5009a4365",
     "RECA.01.xlsx": "255d952a8c4e",
     "RECA.02.xlsx": "0c791fb6a954",
     "RECA.03.xlsx": "beae4216f52b",
@@ -29,6 +29,6 @@
     "RECA.09.xlsx": "782f3f7084cd",
     "RECA.10.xlsx": "4397d6e14249",
     "RECA.11.xlsx": "c435b5606fb4",
-    "RECA.12.xlsx": "bb5a79ad58d3"
+    "RECA.12.xlsx": "4234a77dd8f6"
   }
 }
